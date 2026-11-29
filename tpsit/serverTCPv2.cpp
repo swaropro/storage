@@ -1,98 +1,122 @@
-// Server TCP v2
-// socket() -> bind() -> listen() -> ciclo infinito: accept() -> write() -> read() -> close()
-// Compilazione: g++ serverTCPv2.cpp -o serverTCPv2
-// Test (da un altro terminale): nc 127.0.0.1 5000
-
+#include <sys/socket.h>
 #include <iostream>
-#include <cstring>      // memset, strlen
-#include <cstdlib>      // EXIT_FAILURE
-#include <unistd.h>     // close, read, write
-#include <arpa/inet.h>  // sockaddr_in, htons, htonl, inet_ntoa
-#include <sys/socket.h> // socket, bind, listen, accept
-
+#include <unistd.h>
+#include <string.h>
+#include <arpa/inet.h>
+#include <errno.h>
+#include <stdlib.h>
 using namespace std;
-
-#define PORTA 5000
-#define CODA 5          // numero massimo di client in coda
+#define SERVER_ADDR "0.0.0.0"
+#define SERVER_PORT 12345
+#define MAX_CODA 5
 #define DIM_BUFFER 1024
-
 int main()
 {
-    // 1) socket(): creo il socket TCP
-    int serverSocket = socket(AF_INET, SOCK_STREAM, 0);
-    if (serverSocket < 0)
+    int s;
+    int risBIND;
+    int risLISTEN;
+    struct sockaddr_in server_addr;
+
+    // --- PARTE 1: socket(), bind(), listen() ---
+    cout<<"Tentativo della creazione della socket"<<endl;
+    s=socket(AF_INET, SOCK_STREAM, 0);
+    if(s!=-1)
     {
-        cerr << "Errore nella creazione del socket" << endl;
-        return EXIT_FAILURE;
-    }
-    cout << "Socket creato" << endl;
-
-    // 2) bind(): associo il socket a indirizzo e porta
-    struct sockaddr_in indirizzoServer;
-    memset(&indirizzoServer, 0, sizeof(indirizzoServer));
-    indirizzoServer.sin_family = AF_INET;
-    indirizzoServer.sin_addr.s_addr = htonl(INADDR_ANY); // tutte le interfacce
-    indirizzoServer.sin_port = htons(PORTA);
-
-    if (bind(serverSocket, (struct sockaddr *)&indirizzoServer, sizeof(indirizzoServer)) < 0)
-    {
-        cerr << "Errore nella bind" << endl;
-        close(serverSocket);
-        return EXIT_FAILURE;
-    }
-    cout << "Bind eseguita sulla porta " << PORTA << endl;
-
-    // 3) listen(): metto il server in ascolto
-    if (listen(serverSocket, CODA) < 0)
-    {
-        cerr << "Errore nella listen" << endl;
-        close(serverSocket);
-        return EXIT_FAILURE;
-    }
-    cout << "Server in ascolto..." << endl;
-
-    // 4) ciclo infinito: servo un client alla volta
-    while (true)
-    {
-        struct sockaddr_in indirizzoClient;
-        socklen_t lunghezzaClient = sizeof(indirizzoClient);
-
-        // accept(): aspetto e accetto il prossimo client in coda
-        int clientSocket = accept(serverSocket, (struct sockaddr *)&indirizzoClient, &lunghezzaClient);
-        if (clientSocket < 0)
+        cout<<"Socket creato con successo"<<endl;
+        cout<<"Il file descriptor del socket e': "<<s<<endl;
+        server_addr.sin_family=AF_INET;
+        server_addr.sin_port=htons(SERVER_PORT);
+        server_addr.sin_addr.s_addr=inet_addr(SERVER_ADDR);
+        risBIND=bind(s, (struct sockaddr*) &server_addr, sizeof(server_addr));
+        if(risBIND!=-1)
         {
-            cerr << "Errore nella accept" << endl;
-            continue; // provo con il prossimo client
+            cout<<"Bind effettuato con successo su indirizzo: "<<SERVER_ADDR<<" e numero di porta: "<<SERVER_PORT<<endl;
+            risLISTEN=listen(s, MAX_CODA);
+            if(risLISTEN!=-1)
+            {
+                cout<<"Server in ascolto..."<<endl;
+            }
+            else
+            {
+                cerr<<"Errore nella listen con codice errore: "<<errno<<endl;
+                cerr<<"La descrizione dell'errore e': "<<strerror(errno)<<endl;
+                close(s);
+                exit(EXIT_FAILURE);
+            }
         }
-        cout << "\nClient connesso: " << inet_ntoa(indirizzoClient.sin_addr)
-             << ":" << ntohs(indirizzoClient.sin_port) << endl;
-
-        // write(): invio il messaggio di benvenuto
-        const char *benvenuto = "Benvenuto nel server TCP! Scrivi un messaggio:\n";
-        if (write(clientSocket, benvenuto, strlen(benvenuto)) < 0)
-        {
-            cerr << "Errore nella write" << endl;
-            close(clientSocket);
-            continue;
-        }
-
-        // read(): leggo la risposta del client e la stampo
-        char buffer[DIM_BUFFER];
-        memset(buffer, 0, sizeof(buffer));
-        int letti = read(clientSocket, buffer, sizeof(buffer) - 1);
-        if (letti < 0)
-            cerr << "Errore nella read" << endl;
-        else if (letti == 0)
-            cout << "Il client ha chiuso la connessione senza scrivere" << endl;
         else
-            cout << "Messaggio del client: " << buffer << endl;
-
-        // close(): chiudo la connessione con questo client e passo al prossimo
-        close(clientSocket);
-        cout << "Connessione chiusa" << endl;
+        {
+            cerr<<"Errore nella bind con codice errore: "<<errno<<endl;
+            cerr<<"La descrizione dell'errore e': "<<strerror(errno)<<endl;
+            close(s);
+            exit(EXIT_FAILURE);
+        }
+    }
+    else
+    {
+        cerr<<"Errore nella creazione del socket con codice errore: "<<errno<<endl;
+        cerr<<"La descrizione dell'errore e': "<<strerror(errno)<<endl;
+        exit(EXIT_FAILURE);
     }
 
-    // non si arriva mai qui (ciclo infinito), ma per completezza:
-    close(serverSocket);
+    // --- PARTE 2 (v2): ciclo infinito con accept(), write(), read() ---
+    int c;                              // socket del client connesso
+    struct sockaddr_in client_addr;
+    socklen_t client_len;
+    char buffer[DIM_BUFFER];
+    const char* benvenuto="Benvenuto nel server TCP! Scrivi un messaggio:\n";
+    int risWRITE;
+    int risREAD;
+
+    while(true)
+    {
+        cout<<endl<<"In attesa di un client..."<<endl;
+        client_len=sizeof(client_addr);
+        c=accept(s, (struct sockaddr*) &client_addr, &client_len);
+        if(c!=-1)
+        {
+            cout<<"Client connesso da: "<<inet_ntoa(client_addr.sin_addr)<<" porta: "<<ntohs(client_addr.sin_port)<<endl;
+
+            // invio il messaggio di benvenuto
+            risWRITE=write(c, benvenuto, strlen(benvenuto));
+            if(risWRITE!=-1)
+            {
+                cout<<"Messaggio di benvenuto inviato"<<endl;
+
+                // leggo la risposta del client
+                memset(buffer, 0, DIM_BUFFER);
+                risREAD=read(c, buffer, DIM_BUFFER-1);
+                if(risREAD>0)
+                {
+                    cout<<"Messaggio ricevuto dal client: "<<buffer<<endl;
+                }
+                else if(risREAD==0)
+                {
+                    cout<<"Il client ha chiuso la connessione senza scrivere"<<endl;
+                }
+                else
+                {
+                    cerr<<"Errore nella read con codice errore: "<<errno<<endl;
+                    cerr<<"La descrizione dell'errore e': "<<strerror(errno)<<endl;
+                }
+            }
+            else
+            {
+                cerr<<"Errore nella write con codice errore: "<<errno<<endl;
+                cerr<<"La descrizione dell'errore e': "<<strerror(errno)<<endl;
+            }
+
+            // chiudo la connessione con questo client e passo al prossimo
+            close(c);
+            cout<<"Connessione con il client chiusa"<<endl;
+        }
+        else
+        {
+            cerr<<"Errore nella accept con codice errore: "<<errno<<endl;
+            cerr<<"La descrizione dell'errore e': "<<strerror(errno)<<endl;
+        }
+    }
+
+    close(s);
     return 0;
 }
